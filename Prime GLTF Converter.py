@@ -996,7 +996,50 @@ def obtener_stride_y_offsets_mp3(atributos_vtx):
     return offset_bytes, offsets_dict
 
 # Construye propiedades PBR de un material MP1/MP2 a partir de sus flags e índices de textura
-def construir_props_material_mp12(flags_mat, usa_lm, indices_t, hex_tex_local, dir_salida_gltf):
+def construir_props_material_mp12(flags_mat, usa_lm, indices_t, hex_tex_local, dir_salida_gltf, es_mrea=False):
+    idx_capa_dif = 1 if usa_lm else 0
+    hex_dif = hex_tex_local.get(indices_t[idx_capa_dif]) if len(indices_t) > idx_capa_dif else None
+
+    if hex_dif is None and len(indices_t) > 0:
+        hex_dif = hex_tex_local.get(indices_t[0])
+
+    hex_emissive = None
+    idx_extra = 2 if usa_lm else 1
+    tiene_capa_extra = len(indices_t) > idx_extra
+
+    if tiene_capa_extra:
+        if es_mrea:
+            # En habitaciones (MREA), solo marcar como emisiva si tiene flag explícito de brillo
+            if flags_mat & 0x0000000A:
+                hex_emissive = hex_tex_local.get(indices_t[idx_extra])
+        else:
+            # En modelos (CMDL), extraer capa extra salvo que sea reflejo puro (0x0180)
+            es_reflejo_puro = bool(flags_mat & 0x00000180)
+            tiene_flag_emissive = bool(flags_mat & 0x0000004A)
+            if tiene_flag_emissive or not es_reflejo_puro:
+                hex_emissive = hex_tex_local.get(indices_t[idx_extra])
+
+        if hex_emissive == hex_dif:
+            hex_emissive = None
+
+    if flags_mat & 0x00000020:
+        alpha_mode = "MASK"
+    elif flags_mat & 0x00000010:
+        alpha_mode = "BLEND"
+    else:
+        alpha_mode = "OPAQUE"
+
+    tiene_reflejo = tiene_capa_extra and hex_emissive is None
+
+    return {
+        "tex_dif": procesar_textura_escena(hex_dif, dir_salida_gltf) if hex_dif else None,
+        "tex_emissive": procesar_textura_escena(hex_emissive, dir_salida_gltf) if hex_emissive else None,
+        "tex_occ": None,
+        "metallic": 0.0,
+        "roughness": 1.0,
+        "alpha_mode": alpha_mode,
+        "double_sided": bool(flags_mat & 0x00000004)
+    }
     idx_capa_dif = 1 if usa_lm else 0
     hex_dif = hex_tex_local.get(indices_t[idx_capa_dif]) if len(indices_t) > idx_capa_dif else None
 
@@ -1119,12 +1162,10 @@ def anexar_cmdl_a_escena(ruta_cmdl):
         for idx_mat, offset_fin in enumerate(offsets_fin_mat):
             usa_lm, atrib_vtx, indices_t, flags_mat = parsear_atributos_material(sec_materiales, cursor_mat)
             atributos_mat.append((usa_lm, atrib_vtx))
-            props_mat = construir_props_material_mp12(flags_mat, usa_lm, indices_t, hex_tex_local, dir_salida_gltf)
+            props_mat = construir_props_material_mp12(flags_mat, usa_lm, indices_t, hex_tex_local, dir_salida_gltf, es_mrea=True)
             nombre_mat_unico = f"Mat{id_archivo}{idx_mat}"
             nombres_mat_local[idx_mat] = nombre_mat_unico
             props_mat["nombre"] = nombre_mat_unico
-            escena_materiales.append(props_mat)
-            cursor_mat = offset_base_mat + offset_fin
 
     # Rotación Z-up -> Y-up estándar
     cant_vtx_local = len(sec_vertices) // 12
